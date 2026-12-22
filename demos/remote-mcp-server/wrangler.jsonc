@@ -11,12 +11,12 @@
 	// The URL MCP clients connect to. Set it to your deployed URL, for example
 	// https://<worker-name>.<your-subdomain>.workers.dev/mcp
 	"vars": {
-		"MCP_RESOURCE": "http://localhost:8787/mcp",
+		"MCP_RESOURCE": "https://mcp-github-oauth.hypefastmedianusantara.workers.dev/mcp",
 	},
 	"kv_namespaces": [
 		{
 			"binding": "OAUTH_KV",
-			"id": "<ADD YOUR KV NAMESPACEID HERE>",
+			"id": "187aa4c0a3b24bf9acdf5a62a30a7d89",
 		},
 	],
 	"observability": {
