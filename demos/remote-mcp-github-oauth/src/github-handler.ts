@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import { Octokit } from "octokit";
-import { fetchUpstreamAuthToken, getUpstreamAuthorizeUrl, type Props } from "./utils";
+import { fetchUpstreamAuthToken, getUpstreamAuthorizeUrl, isAllowedUser, type Props } from "./utils";
 import {
 	addApprovedClient,
 	bindStateToSession,
@@ -171,6 +171,9 @@ app.get("/callback", async (c) => {
 	// Fetch the user info from GitHub
 	const user = await new Octokit({ auth: accessToken }).rest.users.getAuthenticated();
 	const { login, name, email } = user.data;
+	if (!isAllowedUser(login)) {
+		return c.text(`Akun GitHub "${login}" tidak diizinkan memakai server ini.`, 403);
+	}
 
 	// Return back to the MCP client a new token
 	const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({

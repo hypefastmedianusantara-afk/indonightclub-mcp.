@@ -87,3 +87,10 @@ export type Props = {
 	email: string;
 	accessToken: string;
 };
+
+// GitHub accounts that may use this server (lowercase).
+const ALLOWED_USERNAMES = new Set(["hypefastmedianusantara-afk"]);
+
+export function isAllowedUser(login: string | undefined): boolean {
+	return !!login && ALLOWED_USERNAMES.has(login.toLowerCase());
+}
