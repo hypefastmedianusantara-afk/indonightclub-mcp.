@@ -13,6 +13,13 @@
   "vars": {
     "MCP_RESOURCE": "https://mcp-github-oauth.hypefastmedianusantara.workers.dev/mcp",
   },
+  "secrets": {
+    "required": [
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "COOKIE_ENCRYPTION_KEY"
+    ]
+  },
   /**
 	 * Note: Use secrets to store sensitive data.
 	 * https://developers.cloudflare.com/workers/configuration/secrets/
