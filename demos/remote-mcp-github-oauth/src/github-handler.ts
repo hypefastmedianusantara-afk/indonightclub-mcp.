@@ -77,7 +77,7 @@ app.post("/authorize", async (c) => {
 		const approvedClientCookie = await addApprovedClient(
 			c.req.raw,
 			state.oauthReqInfo.clientId,
-			c.env.COOKIE_ENCRYPTION_KEY,
+			env.COOKIE_ENCRYPTION_KEY,
 		);
 
 		// Create OAuth state and bind it to this user's session
