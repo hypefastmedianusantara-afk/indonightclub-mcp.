@@ -6,7 +6,7 @@ import { z } from "zod";
 import { GitHubHandler } from "./github-handler";
 import { isAllowedUser, type Props } from "./utils";
 import { recentStories, sendArticle } from "./newsroom";
-import { BATCHES, findNews } from "./rss";
+import { BATCHES, findNews, replaceFeed } from "./rss";
 
 async function reply(work: () => Promise<unknown>) {
 	try {
@@ -38,6 +38,22 @@ function createServer() {
 			annotations: { readOnlyHint: true },
 		},
 		async ({ bagian }) => reply(() => findNews(bagian)),
+	);
+
+	server.registerTool(
+		"ganti_rss",
+		{
+			description:
+				"Ganti RSS yang mati atau basi dengan RSS baru. Hanya untuk sumber yang dilaporkan cari_berita di sumber_gagal (perlu_diganti: true) atau sumber_basi. RSS baru diperiksa dulu; sumber yang masih aktif tidak bisa diganti.",
+			inputSchema: z.object({
+				sumber_lama: z.string().trim().min(1).describe("Nama persis seperti di cari_berita"),
+				sumber_baru: z.string().trim().min(1).max(100),
+				rss_baru: z.url({ protocol: /^https$/ }),
+			}),
+			annotations: { readOnlyHint: false, destructiveHint: false },
+		},
+		async ({ sumber_lama, sumber_baru, rss_baru }) =>
+			reply(() => replaceFeed(sumber_lama, sumber_baru, rss_baru)),
 	);
 
 	server.registerTool(

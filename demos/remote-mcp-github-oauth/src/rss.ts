@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { FEEDS } from "./feeds";
 
 // Workers limit how many fetches one request may make, so the list is read in parts.
@@ -5,6 +6,12 @@ const BATCH_SIZE = 19;
 export const BATCHES = Math.ceil(FEEDS.length / BATCH_SIZE);
 const MAX_BYTES = 400_000;
 const DAY = 24 * 60 * 60 * 1000;
+const STALE_DAYS = 45;
+// Each search costs up to three fetches, so only a few run per request.
+const MAX_SEARCHES = 4;
+const KV_PREFIX = "inc-rss:";
+
+type Saved = { nama: string; url: string };
 
 type Item = { sumber: string; judul: string; link: string; terbit: string; ringkasan: string };
 
@@ -60,37 +67,137 @@ async function readStart(response: Response): Promise<string> {
 	return text;
 }
 
+/** Newest entry of a feed, also when it is older than a day. */
+function newestDate(xml: string, now: number): number {
+	let newest = 0;
+	for (const [entry] of xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi)) {
+		const date = Date.parse(
+			tag(entry, "pubDate") || tag(entry, "published") || tag(entry, "updated") || tag(entry, "dc:date"),
+		);
+		if (date <= now && date > newest) newest = date;
+	}
+	return newest;
+}
+
+async function get(url: string, accept: string): Promise<string> {
+	const response = await fetch(url, {
+		headers: { Accept: accept, "User-Agent": "IndoNightClub-Newsroom/1.0 (+https://indonightclub.com)" },
+		signal: AbortSignal.timeout(12_000),
+	});
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new Error(`HTTP ${response.status}`);
+	}
+	return readStart(response);
+}
+
+async function loadFeed(url: string): Promise<string> {
+	const xml = await get(url, "application/rss+xml, application/atom+xml, application/xml, text/xml");
+	if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(xml.slice(0, 5000))) throw new Error("bukan RSS");
+	return xml;
+}
+
+const host = (url: string) => new URL(url).hostname.replace(/^www\./, "");
+
+/** The feed that the site itself announces on its front page. Other domains are ignored. */
+async function searchFeed(oldUrl: string): Promise<{ url: string; xml: string } | null> {
+	const home = `${new URL(oldUrl).origin}/`;
+	const html = await get(home, "text/html");
+	const found = new Set<string>();
+	for (const [link] of html.matchAll(/<link\s[^>]*>/gi)) {
+		if (!/type=["']application\/(rss|atom)\+xml/i.test(link)) continue;
+		const href = link.match(/href=["']([^"']+)/i)?.[1];
+		if (!href || !URL.canParse(decode(href), home)) continue;
+		const url = new URL(decode(href), home).href;
+		if (url !== oldUrl && host(url) === host(home) && !/comments/i.test(url)) found.add(url);
+	}
+	for (const url of [...found].slice(0, 2)) {
+		try {
+			return { url, xml: await loadFeed(url) };
+		} catch {
+			// Try the next address.
+		}
+	}
+	return null;
+}
+
+async function savedFeeds(): Promise<Map<string, Saved>> {
+	const { keys } = await env.OAUTH_KV.list<Saved>({ prefix: KV_PREFIX });
+	return new Map(keys.flatMap((k) => (k.metadata ? [[k.name.slice(KV_PREFIX.length), k.metadata]] : [])));
+}
+
+const save = (original: string, metadata: Saved) =>
+	env.OAUTH_KV.put(`${KV_PREFIX}${original}`, "1", { metadata });
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export async function findNews(part: number) {
 	const now = Date.now();
 	const feeds = FEEDS.slice((part - 1) * BATCH_SIZE, part * BATCH_SIZE);
-	const failed: { sumber: string; alasan: string }[] = [];
+	const failed: { sumber: string; alasan: string; perlu_diganti: boolean }[] = [];
+	const replaced: { sumber: string; rss_baru: string }[] = [];
+	const stale: { sumber: string; terakhir_terbit: string }[] = [];
+	const saved = await savedFeeds();
+	let searches = 0;
 	const results = await Promise.all(
-		feeds.map(async ([name, url]) => {
+		feeds.map(async ([original, defaultUrl]) => {
+			const { nama: name, url } = saved.get(original) ?? { nama: original, url: defaultUrl };
+			let xml: string;
 			try {
-				const response = await fetch(url, {
-					headers: {
-						Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
-						"User-Agent": "IndoNightClub-Newsroom/1.0 (+https://indonightclub.com)",
-					},
-					signal: AbortSignal.timeout(12_000),
-				});
-				if (!response.ok) {
-					await response.body?.cancel();
-					throw new Error(`HTTP ${response.status}`);
-				}
-				const xml = await readStart(response);
-				if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(xml.slice(0, 5000))) throw new Error("bukan RSS");
-				return parseFeed(xml, name, now);
+				xml = await loadFeed(url);
 			} catch (error) {
-				failed.push({ sumber: name, alasan: error instanceof Error ? error.message : String(error) });
-				return [];
+				const reason = message(error);
+				// Blocks, server errors and timeouts often pass; a wrong address does not.
+				const wrongAddress = /^(bukan RSS|HTTP (404|410))$/.test(reason);
+				let found: Awaited<ReturnType<typeof searchFeed>> = null;
+				if (wrongAddress && searches++ < MAX_SEARCHES) found = await searchFeed(url).catch(() => null);
+				if (!found) {
+					failed.push({ sumber: name, alasan: reason, perlu_diganti: wrongAddress });
+					return [];
+				}
+				await save(original, { nama: name, url: found.url }).catch(() => {});
+				replaced.push({ sumber: name, rss_baru: found.url });
+				xml = found.xml;
 			}
+			const newest = newestDate(xml, now);
+			if (newest < now - STALE_DAYS * DAY) {
+				stale.push({ sumber: name, terakhir_terbit: newest ? new Date(newest).toISOString() : "tidak ada tanggal" });
+			}
+			return parseFeed(xml, name, now);
 		}),
 	);
 	return {
 		bagian: `${part} dari ${BATCHES}`,
 		sumber_dibaca: feeds.length - failed.length,
 		sumber_gagal: failed,
+		rss_diperbarui_otomatis: replaced,
+		sumber_basi: stale,
 		berita: results.flat().sort((a, b) => b.terbit.localeCompare(a.terbit)),
 	};
+}
+
+/** Puts another feed in the place of a dead one. Takes effect at the next cari_berita. */
+export async function replaceFeed(oldName: string, newName: string, url: string) {
+	const saved = await savedFeeds();
+	const current = FEEDS.map(([original, defaultUrl]) => ({
+		original,
+		...(saved.get(original) ?? { nama: original, url: defaultUrl }),
+	}));
+	const target = current.find((f) => f.nama === oldName);
+	if (!target) throw new Error(`Sumber "${oldName}" tidak ada di daftar.`);
+	const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+	if (current.some((f) => f !== target && (f.nama === newName || same(f.url, url)))) {
+		throw new Error("Sumber atau RSS itu sudah ada di daftar.");
+	}
+	const now = Date.now();
+	// A source that still works stays, so a mistake cannot push out a good one.
+	const works = await loadFeed(target.url).then(
+		(xml) => newestDate(xml, now) >= now - STALE_DAYS * DAY,
+		() => false,
+	);
+	if (works) throw new Error(`RSS "${oldName}" masih aktif, jadi tidak diganti.`);
+	const newest = newestDate(await loadFeed(url), now);
+	if (newest < now - 14 * DAY) throw new Error("RSS baru tidak punya berita dalam 14 hari terakhir.");
+	await save(target.original, { nama: newName, url });
+	return { status: "DIGANTI", dari: oldName, menjadi: newName, rss: url, terakhir_terbit: new Date(newest).toISOString() };
 }
