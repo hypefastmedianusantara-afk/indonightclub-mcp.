@@ -2,16 +2,19 @@ import { env } from "cloudflare:workers";
 import { FEEDS } from "./feeds";
 
 // Workers limit how many fetches one request may make, so the list is read in parts.
-const BATCH_SIZE = 19;
-export const BATCHES = Math.ceil(FEEDS.length / BATCH_SIZE);
+const BATCH_SIZE = 24;
+export const BATCHES = 3;
+const MAX_FEEDS = BATCH_SIZE * BATCHES;
 const MAX_BYTES = 400_000;
 const DAY = 24 * 60 * 60 * 1000;
 const STALE_DAYS = 45;
 // Each search costs up to three fetches, so only a few run per request.
-const MAX_SEARCHES = 4;
+const MAX_SEARCHES = 3;
 const KV_PREFIX = "inc-rss:";
+const KV_EXTRA = "inc-rss-new:";
 
-type Saved = { nama: string; url: string };
+type Saved = { nama: string; url: string; umum?: boolean };
+type Feed = Saved & { key: string };
 
 type Item = { sumber: string; judul: string; link: string; terbit: string; ringkasan: string };
 
@@ -128,27 +131,37 @@ async function searchFeed(oldUrl: string): Promise<{ url: string; xml: string } 
 	return null;
 }
 
-async function savedFeeds(): Promise<Map<string, Saved>> {
-	const { keys } = await env.OAUTH_KV.list<Saved>({ prefix: KV_PREFIX });
-	return new Map(keys.flatMap((k) => (k.metadata ? [[k.name.slice(KV_PREFIX.length), k.metadata]] : [])));
+async function readSaved(prefix: string): Promise<Feed[]> {
+	const { keys } = await env.OAUTH_KV.list<Saved>({ prefix });
+	return keys.flatMap((k) => (k.metadata ? [{ ...k.metadata, key: k.name }] : []));
 }
 
-const save = (original: string, metadata: Saved) =>
-	env.OAUTH_KV.put(`${KV_PREFIX}${original}`, "1", { metadata });
+/** The built-in list with its replacements, followed by the feeds added later. */
+async function allFeeds(): Promise<Feed[]> {
+	const [replaced, extra] = await Promise.all([readSaved(KV_PREFIX), readSaved(KV_EXTRA)]);
+	const byKey = new Map(replaced.map((f) => [f.key, f]));
+	const builtIn = FEEDS.map(([nama, url, umum]) => {
+		const key = `${KV_PREFIX}${nama}`;
+		return byKey.get(key) ?? { nama, url, umum, key };
+	});
+	return [...builtIn, ...extra];
+}
+
+const save = ({ key, nama, url, umum }: Feed) =>
+	env.OAUTH_KV.put(key, "1", { metadata: { nama, url, umum } satisfies Saved });
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function findNews(part: number) {
 	const now = Date.now();
-	const feeds = FEEDS.slice((part - 1) * BATCH_SIZE, part * BATCH_SIZE);
+	const feeds = (await allFeeds()).slice((part - 1) * BATCH_SIZE, part * BATCH_SIZE);
 	const failed: { sumber: string; alasan: string; perlu_diganti: boolean }[] = [];
 	const replaced: { sumber: string; rss_baru: string }[] = [];
 	const stale: { sumber: string; terakhir_terbit: string }[] = [];
-	const saved = await savedFeeds();
 	let searches = 0;
 	const results = await Promise.all(
-		feeds.map(async ([original, defaultUrl, general]) => {
-			const { nama: name, url } = saved.get(original) ?? { nama: original, url: defaultUrl };
+		feeds.map(async (feed) => {
+			const { nama: name, url, umum: general } = feed;
 			let xml: string;
 			try {
 				xml = await loadFeed(url);
@@ -162,7 +175,7 @@ export async function findNews(part: number) {
 					failed.push({ sumber: name, alasan: reason, perlu_diganti: wrongAddress });
 					return [];
 				}
-				await save(original, { nama: name, url: found.url }).catch(() => {});
+				await save({ ...feed, url: found.url }).catch(() => {});
 				replaced.push({ sumber: name, rss_baru: found.url });
 				xml = found.xml;
 			}
@@ -183,28 +196,41 @@ export async function findNews(part: number) {
 	};
 }
 
-/** Puts another feed in the place of a dead one. Takes effect at the next cari_berita. */
-export async function replaceFeed(oldName: string, newName: string, url: string) {
-	const saved = await savedFeeds();
-	const current = FEEDS.map(([original, defaultUrl]) => ({
-		original,
-		...(saved.get(original) ?? { nama: original, url: defaultUrl }),
-	}));
-	const target = current.find((f) => f.nama === oldName);
-	if (!target) throw new Error(`Sumber "${oldName}" tidak ada di daftar.`);
-	const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
-	if (current.some((f) => f !== target && (f.nama === newName || same(f.url, url)))) {
+/** Checks a new feed before it joins the list. Returns the date of its newest item. */
+async function checkNew(feeds: Feed[], name: string, url: string, now: number): Promise<string> {
+	const same = (a: string, b: string) => {
+		const [x, y] = [new URL(a), new URL(b)];
+		return host(a) === host(b) && x.pathname.replace(/\/+$/, "") + x.search === y.pathname.replace(/\/+$/, "") + y.search;
+	};
+	if (feeds.some((f) => f.nama.toLowerCase() === name.toLowerCase() || same(f.url, url))) {
 		throw new Error("Sumber atau RSS itu sudah ada di daftar.");
 	}
+	const newest = newestDate(await loadFeed(url), now);
+	if (newest < now - 14 * DAY) throw new Error("RSS baru tidak punya berita dalam 14 hari terakhir.");
+	return new Date(newest).toISOString();
+}
+
+/** Puts another feed in the place of a dead one. Takes effect at the next cari_berita. */
+export async function replaceFeed(oldName: string, nama: string, url: string, umum: boolean) {
 	const now = Date.now();
+	const feeds = await allFeeds();
+	const target = feeds.find((f) => f.nama === oldName);
+	if (!target) throw new Error(`Sumber "${oldName}" tidak ada di daftar.`);
 	// A source that still works stays, so a mistake cannot push out a good one.
 	const works = await loadFeed(target.url).then(
 		(xml) => newestDate(xml, now) >= now - STALE_DAYS * DAY,
 		() => false,
 	);
 	if (works) throw new Error(`RSS "${oldName}" masih aktif, jadi tidak diganti.`);
-	const newest = newestDate(await loadFeed(url), now);
-	if (newest < now - 14 * DAY) throw new Error("RSS baru tidak punya berita dalam 14 hari terakhir.");
-	await save(target.original, { nama: newName, url });
-	return { status: "DIGANTI", dari: oldName, menjadi: newName, rss: url, terakhir_terbit: new Date(newest).toISOString() };
+	const terakhir_terbit = await checkNew(feeds.filter((f) => f !== target), nama, url, now);
+	await save({ key: target.key, nama, url, umum });
+	return { status: "DIGANTI", dari: oldName, menjadi: nama, rss: url, terakhir_terbit };
+}
+
+export async function addFeed(nama: string, url: string, umum: boolean) {
+	const feeds = await allFeeds();
+	if (feeds.length >= MAX_FEEDS) throw new Error(`Daftar sudah penuh (${MAX_FEEDS} sumber).`);
+	const terakhir_terbit = await checkNew(feeds, nama, url, Date.now());
+	await save({ key: `${KV_EXTRA}${nama.toLowerCase()}`, nama, url, umum });
+	return { status: "DITAMBAHKAN", sumber: nama, rss: url, terakhir_terbit, sisa_tempat: MAX_FEEDS - feeds.length - 1 };
 }

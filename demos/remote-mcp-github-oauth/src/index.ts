@@ -6,7 +6,7 @@ import { z } from "zod";
 import { GitHubHandler } from "./github-handler";
 import { isAllowedUser, type Props } from "./utils";
 import { recentStories, sendArticle } from "./newsroom";
-import { BATCHES, findNews, replaceFeed } from "./rss";
+import { addFeed, BATCHES, findNews, replaceFeed } from "./rss";
 
 async function reply(work: () => Promise<unknown>) {
 	try {
@@ -22,6 +22,11 @@ async function reply(work: () => Promise<unknown>) {
 		};
 	}
 }
+
+const MEDIA_UMUM = z
+	.boolean()
+	.default(false)
+	.describe("true untuk media umum: hanya berita nightlife dan musik elektronik yang diambil");
 
 function createServer() {
 	const server = new McpServer({ name: "IndoNightClub", version: "1.0.0" });
@@ -49,11 +54,27 @@ function createServer() {
 				sumber_lama: z.string().trim().min(1).describe("Nama persis seperti di cari_berita"),
 				sumber_baru: z.string().trim().min(1).max(100),
 				rss_baru: z.url({ protocol: /^https$/ }),
+				media_umum: MEDIA_UMUM,
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
-		async ({ sumber_lama, sumber_baru, rss_baru }) =>
-			reply(() => replaceFeed(sumber_lama, sumber_baru, rss_baru)),
+		async ({ sumber_lama, sumber_baru, rss_baru, media_umum }) =>
+			reply(() => replaceFeed(sumber_lama, sumber_baru, rss_baru, media_umum)),
+	);
+
+	server.registerTool(
+		"tambah_rss",
+		{
+			description:
+				"Tambah satu RSS media nightlife atau musik elektronik ke daftar pantauan cari_berita. RSS diperiksa dulu: harus sah, belum ada di daftar, dan punya berita dalam 14 hari terakhir.",
+			inputSchema: z.object({
+				sumber: z.string().trim().min(1).max(100).describe("Nama media"),
+				rss: z.url({ protocol: /^https$/ }),
+				media_umum: MEDIA_UMUM,
+			}),
+			annotations: { readOnlyHint: false, destructiveHint: false },
+		},
+		async ({ sumber, rss, media_umum }) => reply(() => addFeed(sumber, rss, media_umum)),
 	);
 
 	server.registerTool(
