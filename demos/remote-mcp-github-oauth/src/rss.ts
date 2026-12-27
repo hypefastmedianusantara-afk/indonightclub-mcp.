@@ -40,7 +40,15 @@ const plain = (html: string) => decode(html.replace(/<[^>]*>/g, " ")).replace(/\
 const NIGHTLIFE =
 	/hiburan malam|dunia malam|diskoti?e?k|(kelab|klub|club) malam|night ?club|nightlife|beach club|live house|karaoke|pajak hiburan|minuman (beralkohol|keras)|\bmiras\b|disjoki|disc? jockey|musik elektronik|electronic music|\bedm\b|\bdwp\b|djakarta warehouse|tomorrowland|ultra (music|beach)|festival musik|music festival|rave part|\btechno\b|house music|\bdugem\b|(razia|segel|izin)\S*\s.{0,60}\bbar\b|\bbar\b.{0,60}\s(di)?(razia|segel|izin)/i;
 
-const aboutNightlife = (text: string) => NIGHTLIFE.test(text) || /\bDJ\b/.test(text);
+const DANCE_MUSIC =
+	/\bdjs?\b|\bfdj\b|turntablis|beatport|dj ?mag\b|\btrance\b|hardstyle|\bdubstep\b|drum ?(and|&|n|'n'?) ?bass|\bfunkot\b|jedag[- ]?jedug|\bamapiano\b|(afro|tech|deep|progressive|melodic) house|musik (house|dance|remix)|(house|dance) music|dance[- ]pop|remix (koplo|dangdut|viral)|(dangdut|koplo) remix|produser (edm|musik elektronik|house|trance|remix)/i;
+
+/** Nama yang sering ditulis media umum tanpa kata "DJ" atau "EDM". */
+const DANCE_ACTS =
+	/dipha barus|weird genius|whisnu santika|angger dimas|adnan veron|eka gustiwana|feel koplo|bottlesmoker|kimokal|diskoria|mantra vutura|bleu clair|aprilia sky|bobby suryadi|martin garrix|alan walker|david guetta|calvin harris|skrillex|marshmello|steve aoki|\bti[eë]sto\b|armin van buuren|\bzedd\b|the chainsmokers|peggy gou|fred again|john summit|dom dolla|charlotte de witte|carl cox|swedish house mafia|major lazer|\bdiplo\b|\bkygo\b|\banyma\b|keinemusik|four tet|kaytranada|afrojack|\bhardwell\b|don diablo|\billenium\b|subtronics|james hype|sara landry|nina kraviz|amelie lens|adam beyer|\bhugel\b|r3hab|deadmau5|oliver heldens|\balesso\b|eric prydz|paul van dyk|\bkshmr\b|timmy trumpet|vini vici|dimitri vegas|lost frequencies|robin schulz|\bsolomun\b|boris brejcha|jeff mills|richie hawtin|aphex twin|daft punk|porter robinson|\bkaskade\b|fatboy slim|paul oakenfold|seth troxler|nicole moudaber|indira paganotto|laidback luke|\bnervo\b|\bmau p\b/i;
+
+const aboutNightlife = (text: string) =>
+	NIGHTLIFE.test(text) || DANCE_MUSIC.test(text) || DANCE_ACTS.test(text);
 
 export function parseFeed(xml: string, source: string, now: number, general = false): Item[] {
 	const items: Item[] = [];
