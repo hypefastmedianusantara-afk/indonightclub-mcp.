@@ -34,7 +34,12 @@ function tag(xml: string, name: string): string {
 
 const plain = (html: string) => decode(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 
-export function parseFeed(xml: string, source: string, now: number): Item[] {
+const NIGHTLIFE =
+	/hiburan malam|dunia malam|diskoti?e?k|(kelab|klub|club) malam|night ?club|nightlife|beach club|live house|karaoke|pajak hiburan|minuman (beralkohol|keras)|\bmiras\b|disjoki|disc? jockey|musik elektronik|electronic music|\bedm\b|\bdwp\b|djakarta warehouse|tomorrowland|ultra (music|beach)|festival musik|music festival|rave part|\btechno\b|house music|\bdugem\b|(razia|segel|izin)\S*\s.{0,60}\bbar\b|\bbar\b.{0,60}\s(di)?(razia|segel|izin)/i;
+
+const aboutNightlife = (text: string) => NIGHTLIFE.test(text) || /\bDJ\b/.test(text);
+
+export function parseFeed(xml: string, source: string, now: number, general = false): Item[] {
 	const items: Item[] = [];
 	for (const [entry] of xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi)) {
 		const date = Date.parse(tag(entry, "pubDate") || tag(entry, "published") || tag(entry, "dc:date"));
@@ -43,12 +48,14 @@ export function parseFeed(xml: string, source: string, now: number): Item[] {
 		const link = tag(entry, "link") || decode(atom?.match(/href=["']([^"']+)/i)?.[1] ?? "");
 		const title = plain(tag(entry, "title"));
 		if (!title || !/^https?:\/\//i.test(link)) continue;
+		const summary = plain((tag(entry, "description") || tag(entry, "summary")).slice(0, 3000));
+		if (general && !aboutNightlife(`${title} ${summary}`)) continue;
 		items.push({
 			sumber: source,
 			judul: title,
 			link,
 			terbit: new Date(date).toISOString(),
-			ringkasan: plain((tag(entry, "description") || tag(entry, "summary")).slice(0, 3000)).slice(0, 300),
+			ringkasan: summary.slice(0, 300),
 		});
 	}
 	return items;
@@ -140,7 +147,7 @@ export async function findNews(part: number) {
 	const saved = await savedFeeds();
 	let searches = 0;
 	const results = await Promise.all(
-		feeds.map(async ([original, defaultUrl]) => {
+		feeds.map(async ([original, defaultUrl, general]) => {
 			const { nama: name, url } = saved.get(original) ?? { nama: original, url: defaultUrl };
 			let xml: string;
 			try {
@@ -163,7 +170,7 @@ export async function findNews(part: number) {
 			if (newest < now - STALE_DAYS * DAY) {
 				stale.push({ sumber: name, terakhir_terbit: newest ? new Date(newest).toISOString() : "tidak ada tanggal" });
 			}
-			return parseFeed(xml, name, now);
+			return parseFeed(xml, name, now, general);
 		}),
 	);
 	return {
