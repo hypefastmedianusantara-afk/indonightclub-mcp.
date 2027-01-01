@@ -6,6 +6,7 @@ import { z } from "zod";
 import { GitHubHandler } from "./github-handler";
 import { isAllowedUser, type Props } from "./utils";
 import { recentStories, sendArticle } from "./newsroom";
+import { cancelSession, createSession, listSessions, updateSession } from "./letstalk";
 import { addFeed, BATCHES, findNews, replaceFeed } from "./rss";
 
 async function reply(work: () => Promise<unknown>) {
@@ -27,6 +28,12 @@ const MEDIA_UMUM = z
 	.boolean()
 	.default(false)
 	.describe("true untuk media umum: hanya berita nightlife dan musik elektronik yang diambil");
+
+const JUDUL_SESI = z.string().trim().min(5).max(190);
+const DESKRIPSI_SESI = z.string().trim().max(1000);
+const WAKTU_SESI = z.iso
+	.datetime({ offset: true })
+	.describe("Waktu mulai dengan zona, misalnya 2027-01-05T20:00:00+07:00 untuk pukul 20.00 WIB");
 
 function createServer() {
 	const server = new McpServer({ name: "IndoNightClub", version: "1.0.0" });
@@ -115,6 +122,63 @@ function createServer() {
 			annotations: { readOnlyHint: false, destructiveHint: false },
 		},
 		async (artikel) => reply(() => sendArticle(artikel)),
+	);
+
+	server.registerTool(
+		"daftar_sesi",
+		{
+			description:
+				"Daftar sesi diskusi Let's Talk yang terjadwal, lengkap dengan id. Pakai sebelum membuat, mengubah, atau membatalkan sesi.",
+			inputSchema: z.object({}),
+			annotations: { readOnlyHint: true },
+		},
+		async () => reply(listSessions),
+	);
+
+	server.registerTool(
+		"buat_sesi",
+		{
+			description:
+				"Jadwalkan satu sesi diskusi resmi di Let's Talk. LANGSUNG diumumkan ke member. Hanya pakai untuk tema dan waktu yang sudah dipilih pengguna.",
+			inputSchema: z.object({
+				judul: JUDUL_SESI,
+				deskripsi: DESKRIPSI_SESI.default(""),
+				waktu: WAKTU_SESI,
+			}),
+			annotations: { readOnlyHint: false, destructiveHint: false },
+		},
+		async (sesi) => reply(() => createSession(sesi)),
+	);
+
+	server.registerTool(
+		"ubah_sesi",
+		{
+			description:
+				"Ubah judul, deskripsi, atau waktu sesi Let's Talk yang masih terjadwal. Isi hanya yang berubah. Hanya pakai atas permintaan pengguna.",
+			inputSchema: z.object({
+				id: z.number().int().positive().describe("Id dari daftar_sesi"),
+				judul_sekarang: z.string().trim().min(1).describe("Judul saat ini, untuk memastikan sesinya benar"),
+				judul_baru: JUDUL_SESI.optional(),
+				deskripsi_baru: DESKRIPSI_SESI.optional(),
+				waktu_baru: WAKTU_SESI.optional(),
+			}),
+			annotations: { readOnlyHint: false, destructiveHint: true },
+		},
+		async (sesi) => reply(() => updateSession(sesi)),
+	);
+
+	server.registerTool(
+		"batalkan_sesi",
+		{
+			description:
+				"Batalkan sesi Let's Talk yang masih terjadwal. Pembatalan diumumkan ke member dan tidak bisa dikembalikan. Hanya pakai atas permintaan pengguna.",
+			inputSchema: z.object({
+				id: z.number().int().positive().describe("Id dari daftar_sesi"),
+				judul: z.string().trim().min(1).describe("Judul sesi, untuk memastikan sesinya benar"),
+			}),
+			annotations: { readOnlyHint: false, destructiveHint: true },
+		},
+		async (sesi) => reply(() => cancelSession(sesi)),
 	);
 
 	return server;

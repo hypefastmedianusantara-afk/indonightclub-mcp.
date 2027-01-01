@@ -3,13 +3,14 @@ import { env } from "cloudflare:workers";
 // Client for the INDONIGHTCLUB Newsroom plugin, contract 1.0.
 const CONTRACT = "1.0";
 
-async function call(path: string, body?: unknown): Promise<any> {
+/** Calls the WordPress REST API as the connector's user. `plugin` names the plugin in error messages. */
+export async function wpCall(route: string, plugin: string, body?: unknown): Promise<any> {
 	if (!env.WP_USER || !env.WP_APP_PASSWORD) {
 		throw new Error("Secret WP_USER dan WP_APP_PASSWORD belum dipasang di Cloudflare Worker.");
 	}
 	const credentials = new TextEncoder().encode(`${env.WP_USER}:${env.WP_APP_PASSWORD}`);
 	const base = env.WP_URL.replace(/\/+$/, "");
-	const response = await fetch(`${base}/wp-json/indonightclub/v1/editorial/${path}`, {
+	const response = await fetch(`${base}/wp-json/${route}`, {
 		method: body ? "POST" : "GET",
 		headers: {
 			Authorization: `Basic ${btoa(String.fromCharCode(...credentials))}`,
@@ -24,13 +25,16 @@ async function call(path: string, body?: unknown): Promise<any> {
 	} catch {
 		throw new Error(`Website tidak membalas JSON (HTTP ${response.status}). Mungkin diblokir firewall hosting.`);
 	}
-	if (data?.code === "rest_no_route") throw new Error("Plugin Newsroom belum aktif di website.");
+	if (data?.code === "rest_no_route") throw new Error(`Fungsi ${plugin} belum aktif di website. Plugin perlu dipasang atau diperbarui.`);
 	if (!response.ok) {
 		const reasons = data?.errors?.map((e: any) => `${e.field}: ${e.reason}`).join("; ");
-		throw new Error(`Newsroom menolak (HTTP ${response.status}): ${reasons || data?.message || "tanpa pesan"}`);
+		throw new Error(`${plugin} menolak (HTTP ${response.status}): ${reasons || data?.message || "tanpa pesan"}`);
 	}
 	return data;
 }
+
+const call = (path: string, body?: unknown) =>
+	wpCall(`indonightclub/v1/editorial/${path}`, "Newsroom", body);
 
 export async function recentStories() {
 	const { stories } = await call("recent-stories");
