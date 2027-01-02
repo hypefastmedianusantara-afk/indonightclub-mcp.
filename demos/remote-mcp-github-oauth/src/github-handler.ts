@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import { Octokit } from "octokit";
+import { InstagramPages } from "./instagram-pages";
 import { fetchUpstreamAuthToken, getUpstreamAuthorizeUrl, isAllowedUser, type Props } from "./utils";
 import {
 	addApprovedClient,
@@ -16,6 +17,8 @@ import {
 } from "./workers-oauth-utils";
 
 const app = new Hono<{ Bindings: Env & { OAUTH_PROVIDER: OAuthHelpers } }>();
+
+app.route("/instagram", InstagramPages);
 
 app.get("/authorize", async (c) => {
 	const oauthReqInfo = await c.env.OAUTH_PROVIDER.parseAuthRequest(c.req.raw);

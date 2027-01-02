@@ -8,6 +8,7 @@ interface __BaseEnv_Env {
 	GITHUB_CLIENT_SECRET: string;
 	COOKIE_ENCRYPTION_KEY: string;
 	WP_URL: string;
+	IG_USERNAME: string;
 	WP_USER?: string;
 	WP_APP_PASSWORD?: string;
 }

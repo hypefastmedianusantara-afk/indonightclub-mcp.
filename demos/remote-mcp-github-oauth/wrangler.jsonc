@@ -12,7 +12,8 @@
   // https://<worker-name>.<your-subdomain>.workers.dev/mcp
   "vars": {
     "MCP_RESOURCE": "https://mcp-github-oauth.hypefastmedianusantara.workers.dev/mcp",
-    "WP_URL": "https://indonightclub.com"
+    "WP_URL": "https://indonightclub.com",
+    "IG_USERNAME": "indonightclub"
   },
   "secrets": {
     "required": [
